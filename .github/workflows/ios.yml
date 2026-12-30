@@ -1,0 +1,32 @@
+name: Build unsigned iOS IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          unzip -q Tyranor-iOS-Cloud.zip -d source
+          cd source
+          xcodebuild -version
+          node verify.cjs
+          bash build.sh
+          unzip -t build/Tyranor-unsigned.ipa
+          cd build
+          shasum -a 256 Tyranor-unsigned.ipa > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tyranor-iOS-unsigned
+          path: |
+            source/build/Tyranor-unsigned.ipa
+            source/build/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
