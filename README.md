@@ -1,17 +1,9 @@
-# Tyranor Native · 非官方 iOS 移植 0.2
+# Tyranor 多引擎实验版 0.3
+非官方独立 iOS 宿主。需要 iOS 26、arm64。保留旧版 WebKit 导入和 Tyrano 长脚本补丁。目标为从本地目录启动 KiriKiri、Artemis、Siglus、Luca、CatSystem2 与 Ren’Py。并非 Android 全功能版，编译通过不代表任意游戏都能启动。没有附带游戏、账户或签名。
 
-iOS 18+，iPhone / iPad arm64。下载 Tyranor-iOS-Cloud.zip 并解压，在装有 Xcode 的 Mac 运行 bash build.sh；或下载本次 GitHub Actions 的 Tyranor-iOS-unsigned 产物。自签须同时签署内嵌 Framework。未做真机兼容性验证。
+下载并解压 Tyranor-iOS-Cloud.zip，在安装 Xcode 26.6、XcodeGen 的全新工作目录运行 bash build.sh。GitHub Actions 成功后下载 Tyranor-iOS-unsigned 并解压。请同时重签所有内嵌框架。失败请参看构建日志。
 
-## 原生引擎
+选择自己拥有的可信游戏完整文件夹，建议一次仅选一款。脚本将直接运行。原生游戏按 Games/游戏名/base、patch、saves 分开存放，请备份整个目录，卸载将移除本地数据。切换部分引擎须从多任务中彻底退出。显示的时长按启动至关闭期间整分钟累计，含后台时间，应用被系统结束时不计。WebKit 存储需另行备份。不支持任意 EXE、Android APK 模块或额外授权插件。
 
-KiriKiri 2 / Z 使用原生 ShioriKrkr.framework。导入自己拥有并信任的完整游戏文件夹，根目录应有 data.xp3 或 startup.tjs。程序使用本机游戏副本，启动脚本、读取原生帧并传递触摸，轻点模拟左键，右上角可触发右键。切换原生游戏请从多任务彻底退出后重开。没有提供 Windows 插件、额外解密参数或 E-mote 主机。并不保证每款游戏兼容。仅有 EXE、其他引擎和需额外组件的游戏不能直接运行。请备份存档。
-
-HTML5 / Tyrano / RPG Maker MV、MZ 网页导出版本仍使用 WebKit。内置示例仅演示网页模式。
-
-## 许可、源码和替换引擎
-
-iOS 宿主为 GPLv3。KiriKit 0.1.4 的未修改头文件与预编译动态库来自 https://github.com/OWCramer/KiriKit/releases/tag/0.1.4 ，对应源码 https://github.com/OWCramer/KiriKit/releases/download/0.1.4/KiriKit-sources.tar.xz 。原生库按上游各组件许可证提供，见 Demo/KiriKit.md、Demo/MPL-2.0.txt。FFmpeg (LGPL 2.1+) 的源码构建脚本位于 https://github.com/OWCramer/shiori-ffmpeg/tree/0.1.0 。可按上游指南重建动态库，用自己的同接口构建替换 build.sh 下载步骤，再重签应用及内嵌库。
-## 来源
-
-上游 https://github.com/SIRENA-Core/Tyranor-Next ，提交 e9120e9660742c681d57307f7069a7232e5e7bc6。参考 engine/src/main/java/com/core/tyrano/TyranoActivity.kt 的目录查找与脚本追加逻辑。App/__tyrano_tag_patch.js 原样来自 engine/src/main/assets/，只在加载 tyrano/plugins/kag/kag.tag.js 时按开关追加。iOS 宿主、示例与打包脚本为本次新增，按 GPLv3 提供，见 LICENSE。未包含商业游戏文件。
-
+## 构建来源与许可
+新增 iOS 游戏库、网页宿主和适配脚本按 GPLv3，见 LICENSE。Tyrano 补丁来自 https://github.com/SIRENA-Core/Tyranor-Next/tree/e9120e9660742c681d57307f7069a7232e5e7bc6 。原生运行时来自 https://github.com/OWCramer/shiori/tree/521fc8180c7c424a55f3af67351d20c558add7e8 ，按 MPL 2.0 和上游第三方许可使用。adapt.py 修改入口、资源、构建标识和新系统接口，完整变更可用脚本重建。保留上游署名和依赖许可，见 MPL-2.0.txt、上游 README、App/Resources/Acknowledgements、Scripts/Package.resolved、Scripts/build-renpy-runtimes.sh。FFmpeg 的重新链接方式见上游 README。与 Shiori、Tyranor-Next 官方团队无隶属关系。
