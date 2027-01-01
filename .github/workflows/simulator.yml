@@ -41,6 +41,29 @@ jobs:
         with:
           path: mik/build/*.xcframework
           key: ons-simulator-fca4f96-v1
+      - uses: actions/cache/restore@v4
+        id: symbols
+        with:
+          path: debug/build/ONSRuntime.xcframework
+          key: ons-debug-04-v1
+      - name: Keep local simulator symbols
+        if: steps.symbols.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p report debug/build
+          for lib in SDL3 FFmpeg; do ditto "mik/build/$lib.xcframework" "debug/build/$lib.xcframework"; done
+          cd debug
+          git init -q
+          git fetch -q --depth 1 https://github.com/Mikage-Next/Mikage-Next.git fca4f96ef274bab3831df49f54d575a5822befe0
+          git checkout -q FETCH_HEAD
+          git submodule update --init --depth 1 Engine/ONSRuntime/Source
+          sed -i '' 's/^    strip -x .*/    true/' scripts/build-ons-ios.sh
+          bash scripts/build-ons-ios.sh > ../report/debug.txt 2>&1 || { tail -30 ../report/debug.txt; exit 1; }
+      - uses: actions/cache/save@v4
+        if: steps.symbols.outputs.cache-hit != 'true'
+        with:
+          path: debug/build/ONSRuntime.xcframework
+          key: ons-debug-04-v1
       - name: Test library and WebKit
         timeout-minutes: 12
         run: |
@@ -195,15 +218,16 @@ jobs:
           mkdir -p "$dest"
           for f in MetalANGLE SDL3 FFmpeg ONSRuntime; do
            src=$(find mik/build/$f.xcframework -name "$f.framework" -path '*simulator/*' | head -1)
+           if [ "$f" = ONSRuntime ]; then src=debug/build/ONSRuntime.xcframework/ios-arm64-simulator/ONSRuntime.framework; fi
            ditto "$src" "$dest/$f.framework"
            codesign -f -s - "$dest/$f.framework"
           done
           xcrun nm -n "$dest/ONSRuntime.framework/ONSRuntime" | gzip > report/ons-symbols.gz || true
           codesign -f -s - Tyranor.app
           xcrun simctl install "$UDID" Tyranor.app
-          export SIMCTL_CHILD_SDL_RENDER_DRIVER=software
-          export SIMCTL_CHILD_SDL_AUDIODRIVER=dummy
-          export SIMCTL_CHILD_SDL_AUDIO_DRIVER=dummy
+
+
+
           xcrun simctl launch --stdout="$PWD/report/stdout.txt" --stderr="$PWD/report/stderr.txt" "$UDID" org.local.tyranor.simtest ons
           data=$(xcrun simctl get_app_container "$UDID" org.local.tyranor.simtest data)/Documents
           for i in {1..35}; do test -f "$data/ready" && break; sleep 1; done
