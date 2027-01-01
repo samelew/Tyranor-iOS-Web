@@ -127,6 +127,7 @@ jobs:
           echo preparing
           curl --max-time 40 -fsSL --retry 3 https://raw.githubusercontent.com/OWCramer/shiori/521fc8180c7c424a55f3af67351d20c558add7e8/App/Sources/OrientationLock.swift -o OrientationLock.swift
           python3 prep.py
+          sed -i '' 's/let ok = path.withCString/NSLog("ONS preparing"); let ok = path.withCString/;s/guard ok else/NSLog("ONS start returned"); guard ok else/;s/w.makeKeyAndVisible()/NSLog("ONS window"); w.makeKeyAndVisible()/' App/ONS.swift
           xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -swift-version 6 -import-objc-header App/TyranorONS.h Library.swift App/ONS.swift App/Player.swift OrientationLock.swift -Xlinker -rpath -Xlinker @executable_path/Frameworks -o Tyranor.app/Tyranor
           codesign --force -s - Tyranor.app
           xcrun simctl bootstatus "$udid" -b
@@ -167,7 +168,10 @@ jobs:
           done
           codesign -f -s - Tyranor.app
           xcrun simctl install "$UDID" Tyranor.app
-          xcrun simctl launch "$UDID" org.local.tyranor.simtest ons
+          export SIMCTL_CHILD_SDL_RENDER_DRIVER=software
+          export SIMCTL_CHILD_SDL_AUDIODRIVER=dummy
+          export SIMCTL_CHILD_SDL_AUDIO_DRIVER=dummy
+          xcrun simctl launch --stdout="$PWD/report/stdout.txt" --stderr="$PWD/report/stderr.txt" "$UDID" org.local.tyranor.simtest ons
           data=$(xcrun simctl get_app_container "$UDID" org.local.tyranor.simtest data)/Documents
           for i in {1..35}; do test -f "$data/ready" && break; sleep 1; done
           cat "$data/ready" || true
@@ -175,7 +179,13 @@ jobs:
           xcrun simctl io "$UDID" screenshot report/red.png
           sleep 6
           xcrun simctl io "$UDID" screenshot report/green.png
-          xcrun simctl terminate "$UDID" org.local.tyranor.simtest
+          xcrun simctl terminate "$UDID" org.local.tyranor.simtest || {
+           sleep 10
+           xcrun simctl spawn "$UDID" log show --last 2m --predicate 'eventMessage CONTAINS[c] "tyranor" OR process == "ReportCrash"' > report/diagnostics.txt || true
+           find ~/Library/Logs/DiagnosticReports -iname '*tyranor*' -type f -exec cp {} report/ \; || true
+           tail -40 report/stderr.txt || true
+           exit 1
+          }
           env/bin/python check.py ons
           EOF
           set -o pipefail
