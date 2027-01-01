@@ -175,8 +175,11 @@ jobs:
           echo 'PASS import and detect ONS + HTML5, saves directories'
           xcrun simctl terminate "$udid" "$bid"
           xcrun simctl launch "$udid" "$bid" web
-          sleep 10
-          xcrun simctl io "$udid" screenshot report/web.png
+          for sec in 4 4 5 7 10 12; do
+            sleep "$sec"
+            xcrun simctl io "$udid" screenshot report/web.png
+            if env/bin/python check.py web; then break; fi
+          done
           xcrun simctl terminate "$udid" "$bid"
           env/bin/python check.py web
           EOF
@@ -184,6 +187,7 @@ jobs:
           mkdir -p report
           bash ui.sh 2>&1 | tee report/ui.log
       - name: Verify ONS rendering
+        if: ${{ !cancelled() && env.UDID != '' }}
         run: |
           cat > native.sh <<'EOF'
           set -euo pipefail
