@@ -127,8 +127,36 @@ jobs:
           echo preparing
           curl --max-time 40 -fsSL --retry 3 https://raw.githubusercontent.com/OWCramer/shiori/521fc8180c7c424a55f3af67351d20c558add7e8/App/Sources/OrientationLock.swift -o OrientationLock.swift
           python3 prep.py
-          sed -i '' 's/let ok = path.withCString/NSLog("ONS preparing"); let ok = path.withCString/;s/guard ok else/NSLog("ONS start returned"); guard ok else/;s/w.makeKeyAndVisible()/NSLog("ONS window"); w.makeKeyAndVisible()/' App/ONS.swift
-          xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -swift-version 6 -import-objc-header App/TyranorONS.h Library.swift App/ONS.swift App/Player.swift OrientationLock.swift -Xlinker -rpath -Xlinker @executable_path/Frameworks -o Tyranor.app/Tyranor
+          cat > trace.c <<'TRACE'
+          #include <signal.h>
+          #include <execinfo.h>
+          #include <unistd.h>
+          #include <stdio.h>
+          #include <dlfcn.h>
+          #include <sys/ucontext.h>
+          static void fault(int sig,siginfo_t *info,void *opaque){
+              ucontext_t *ctx=opaque;
+              void *pc=(void*)ctx->uc_mcontext->__ss.__pc;
+              void *lr=(void*)ctx->uc_mcontext->__ss.__lr;
+              Dl_info d={0};
+              if(dladdr(pc,&d)) dprintf(2,"error %s %p %s\n",d.dli_fname,(void*)((char*)pc-(char*)d.dli_fbase),d.dli_sname);
+              if(dladdr(lr,&d)) dprintf(2,"caller %s %p %s\n",d.dli_fname,(void*)((char*)lr-(char*)d.dli_fbase),d.dli_sname);
+              void *stack[64];int n=backtrace(stack,64);backtrace_symbols_fd(stack,n,2);
+              _exit(128+sig);
+          }
+          static void trace(int level,const char *msg){if(msg)dprintf(2,"%s\n",msg);}
+          void installTrace(void) {
+              struct sigaction s={0};
+              s.sa_sigaction=fault;s.sa_flags=SA_SIGINFO;
+              sigaction(SIGSEGV,&s,0);sigaction(SIGBUS,&s,0);sigaction(SIGABRT,&s,0);
+              void *h=dlopen("@executable_path/Frameworks/ONSRuntime.framework/ONSRuntime",RTLD_NOW);
+              if(h){void (*logger)(void*)=dlsym(h,"MikageONSSetLogCallback");if(logger)logger(trace);}
+          }
+          TRACE
+          echo 'void installTrace(void);' >> App/TyranorONS.h
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios26.0-simulator -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -c trace.c -o trace.o
+          sed -i '' 's/let ok = path.withCString/installTrace(); NSLog("ONS preparing"); let ok = path.withCString/;s/guard ok else/NSLog("ONS start returned"); guard ok else/;s/w.makeKeyAndVisible()/NSLog("ONS window"); w.makeKeyAndVisible()/' App/ONS.swift
+          xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -swift-version 6 -import-objc-header App/TyranorONS.h trace.o Library.swift App/ONS.swift App/Player.swift OrientationLock.swift -Xlinker -rpath -Xlinker @executable_path/Frameworks -o Tyranor.app/Tyranor
           codesign --force -s - Tyranor.app
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" Tyranor.app
@@ -166,6 +194,7 @@ jobs:
            ditto "$src" "$dest/$f.framework"
            codesign -f -s - "$dest/$f.framework"
           done
+          xcrun nm -n "$dest/ONSRuntime.framework/ONSRuntime" | gzip > report/ons-symbols.gz || true
           codesign -f -s - Tyranor.app
           xcrun simctl install "$UDID" Tyranor.app
           export SIMCTL_CHILD_SDL_RENDER_DRIVER=software
