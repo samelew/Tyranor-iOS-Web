@@ -145,6 +145,10 @@ jobs:
            return Image.open('report/'+n+'.png').convert('RGB').resize((80,100))
           def count(n,cond):
            return sum(cond(*p) for p in pixels(n).getdata())
+          if sys.argv[1]=='red':
+           sys.exit(0 if count('red',lambda r,g,b:r>170 and g<100 and b<125)>1200 else 1)
+          if sys.argv[1]=='green':
+           sys.exit(0 if count('green',lambda r,g,b:r<110 and g>155 and b<150)>1200 else 1)
           if sys.argv[1]=='web':
            assert count('library',lambda r,g,b:abs(r-g)>25 or abs(b-g)>25)>10
            assert count('web',lambda r,g,b:b>r+12 and b>g+12)>1800
@@ -209,7 +213,7 @@ jobs:
           curl -fsSL --retry 3 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf' -o "$data/Fixtures/ONS-Test/default.ttf"
           echo "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da  $data/Fixtures/ONS-Test/default.ttf" | shasum -a 256 -c -
           cp -R Demo "$data/Fixtures/Lighthouse"
-          printf '*define\ngame\n*start\nbg #ef1832,1\nwait 5500\nbg #11dd55,1\nclick\nend\n' > "$data/Fixtures/ONS-Test/0.txt"
+          printf '*define\ngame\n*start\nbg #ef1832,1\nwait 20000\nbg #11dd55,1\nclick\nend\n' > "$data/Fixtures/ONS-Test/0.txt"
           python3 -m venv env
           env/bin/pip -q install Pillow
           xcrun simctl launch "$udid" "$bid" seed
@@ -255,10 +259,13 @@ jobs:
           for i in {1..35}; do test -f "$data/ready" && break; sleep 1; done
           cat "$data/ready" || true
           for i in {1..30}; do grep -q 'ONS window' report/stderr.txt && break; sleep 1; done
-          sleep 1
-          xcrun simctl io "$UDID" screenshot report/red.png
-          sleep 6
-          xcrun simctl io "$UDID" screenshot report/green.png
+          for color in red green; do
+            for i in {1..18}; do
+              xcrun simctl io "$UDID" screenshot "report/$color.png"
+              if env/bin/python check.py "$color"; then break; fi
+              sleep 1
+            done
+          done
           xcrun simctl terminate "$UDID" org.local.tyranor.simtest || {
            sleep 10
            xcrun simctl spawn "$UDID" log show --last 2m --predicate 'eventMessage CONTAINS[c] "tyranor" OR process == "ReportCrash"' > report/diagnostics.txt || true
