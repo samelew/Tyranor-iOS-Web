@@ -1,0 +1,173 @@
+name: Tyranor simulator
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['Tyranor-iOS-Cloud.zip', '.github/workflows/simulator.yml']
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test library and WebKit
+        run: |
+          cat > prep.py <<'EOF'
+          from pathlib import Path
+          import plistlib
+          app=Path("Tyranor.app")
+          app.mkdir(exist_ok=True)
+          s=Path("App/Library.swift").read_text()
+          s=s.replace('if let m = EngineDetection.detect(gameRoot: u) { return native[m.engine] }','').replace('EngineDetection.detect(gameRoot: dir)?.engine','detect(dir)')
+          s=s[:s.index('        if g.engine != "Ren')]+'''        playing = g
+              }
+          '''+s[s.index('    var body: some View {',s.index('func launch(')):]
+          s=s[:s.index('        switch g.engine')]+'''        Player(game:g,patch:patch)
+              }
+          }
+          '''
+          s=s.replace('.task { games=LocalShelf.list() }','''.task {
+              do {
+                  let input = URL.documentsDirectory.appendingPathComponent("Fixtures")
+                  if CommandLine.arguments.contains("seed") {
+                      for f in ["ONS-Test","Lighthouse"] {
+                          try LocalShelf.install(input.appendingPathComponent(f))
+                      }
+                      for name in ["00.txt","nscript.dat"] {
+                          let test = input.appendingPathComponent(name+"-dir")
+                          try FileManager.default.createDirectory(at:test,withIntermediateDirectories:true)
+                          try Data().write(to:test.appendingPathComponent(name))
+                          precondition(LocalShelf.detect(test) == "ONScripter")
+                      }
+                  }
+                  games=LocalShelf.list()
+                  precondition(games.count == 2)
+                  precondition(Set(games.map { $0.engine }) == Set(["ONScripter","HTML5"]))
+                  for g in games {
+                      precondition(FileManager.default.fileExists(atPath:g.folder.appendingPathComponent("saves").path))
+                  }
+                  try "OK".write(to:URL.documentsDirectory.appendingPathComponent("passed"),atomically:true,encoding:.utf8)
+                  try await Task.sleep(for:.seconds(1))
+                  if CommandLine.arguments.contains("web") { launch(games.first { $0.engine == "HTML5" }!) }
+                  if CommandLine.arguments.contains("ons") { launch(games.first { $0.engine == "ONScripter" }!) }
+              } catch { self.error=error.localizedDescription }
+          }''')
+          Path('Library.swift').write_text(s)
+          plistlib.dump(dict(CFBundleIdentifier='org.local.tyranor.simtest',CFBundleName='Tyranor',CFBundleExecutable='Tyranor',CFBundleVersion='1',CFBundleShortVersionString='0.4',CFBundlePackageType='APPL',MinimumOSVersion='26.0',UILaunchScreen={},UIDeviceFamily=[1],UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait','UIInterfaceOrientationLandscapeRight','UIInterfaceOrientationLandscapeLeft']),open(app/'Info.plist','wb'))
+          EOF
+          cat > check.py <<'EOF'
+          from PIL import Image,ImageChops
+          import sys
+          def pixels(n):
+           return Image.open('report/'+n+'.png').convert('RGB').resize((80,100))
+          def count(n,cond):
+           return sum(cond(*p) for p in pixels(n).getdata())
+          if sys.argv[1]=='web':
+           assert count('library',lambda r,g,b:abs(r-g)>25 or abs(b-g)>25)>10
+           assert count('web',lambda r,g,b:b>r+12 and b>g+12)>1800
+           assert ImageChops.difference(pixels("library"),pixels("web")).getbbox()
+           print('PASS library and WebKit screenshots')
+          else:
+           red=count('red',lambda r,g,b:r>170 and g<100 and b<125)
+           green=count('green',lambda r,g,b:r<110 and g>155 and b<150)
+           print('red, green pixels of 8000:',red,green)
+           assert min(red,green)>1200
+           print('PASS native ONS two scripted colors')
+          EOF
+          cat > ui.sh <<'EOF'
+          set -euo pipefail
+          mkdir -p report
+          unzip -q Tyranor-iOS-Cloud.zip
+          node verify.cjs
+          xcodebuild -version
+          xcrun simctl list devices available -j > devices.json
+          udid=$(python3 -c 'import json; print(next(d["udid"] for k,v in sorted(json.load(open("devices.json"))["devices"].items(),reverse=True) if "iOS-26" in k for d in v if d["name"].startswith("iPhone")))')
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid" || true
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/OWCramer/shiori/521fc8180c7c424a55f3af67351d20c558add7e8/App/Sources/OrientationLock.swift -o OrientationLock.swift
+          python3 prep.py
+          xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -swift-version 6 -import-objc-header App/TyranorONS.h Library.swift App/ONS.swift App/Player.swift OrientationLock.swift -Xlinker -rpath -Xlinker @executable_path/Frameworks -o Tyranor.app/Tyranor
+          codesign --force -s - Tyranor.app
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" Tyranor.app
+          bid=org.local.tyranor.simtest
+          data=$(xcrun simctl get_app_container "$udid" "$bid" data)/Documents
+          mkdir -p "$data/Fixtures/ONS-Test"
+          cp -R Demo "$data/Fixtures/Lighthouse"
+          printf '*define\ngame\n*start\nbg #ef1832,1\nwait 5500\nbg #11dd55,1\nclick\nend\n' > "$data/Fixtures/ONS-Test/0.txt"
+          python3 -m venv env
+          env/bin/pip -q install Pillow
+          xcrun simctl launch "$udid" "$bid" seed
+          for i in {1..30}; do test -f "$data/passed" && break; sleep 1; done
+          sleep 3
+          xcrun simctl io "$udid" screenshot report/library.png
+          test -f "$data/passed"
+          echo 'PASS import and detect ONS + HTML5, saves directories'
+          xcrun simctl terminate "$udid" "$bid"
+          xcrun simctl launch "$udid" "$bid" web
+          sleep 10
+          xcrun simctl io "$udid" screenshot report/web.png
+          xcrun simctl terminate "$udid" "$bid"
+          env/bin/python check.py web
+          EOF
+          set -o pipefail
+          mkdir -p report
+          bash ui.sh 2>&1 | tee report/ui.log
+      - uses: actions/cache@v4
+        id: engines
+        with:
+          path: mik/build/*.xcframework
+          key: ons-simulator-fca4f96-v1
+      - name: Build native simulator engines
+        if: steps.engines.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git init -q mik
+          cd mik
+          git fetch -q --depth 1 https://github.com/Mikage-Next/Mikage-Next.git fca4f96ef274bab3831df49f54d575a5822befe0
+          git checkout -q FETCH_HEAD
+          git submodule update --init --depth 1 Engine/SDL3/Source Engine/ONSRuntime/Source
+          for script in fetch-metalangle build-sdl3 build-ffmpeg build-ons; do
+            echo "$script"
+            bash "scripts/$script-ios.sh" > "../report/$script.txt" 2>&1 || { tail -45 "../report/$script.txt"; exit 1; }
+          done
+      - name: Verify ONS rendering
+        run: |
+          cat > native.sh <<'EOF'
+          set -euo pipefail
+          dest=Tyranor.app/Frameworks
+          mkdir -p "$dest"
+          for f in MetalANGLE SDL3 FFmpeg ONSRuntime; do
+           src=$(find mik/build/$f.xcframework -name "$f.framework" -path '*simulator/*' | head -1)
+           ditto "$src" "$dest/$f.framework"
+           codesign -f -s - "$dest/$f.framework"
+          done
+          codesign -f -s - Tyranor.app
+          xcrun simctl install "$UDID" Tyranor.app
+          xcrun simctl launch "$UDID" org.local.tyranor.simtest ons
+          sleep 4
+          xcrun simctl io "$UDID" screenshot report/red.png
+          sleep 6
+          xcrun simctl io "$UDID" screenshot report/green.png
+          xcrun simctl terminate "$UDID" org.local.tyranor.simtest
+          env/bin/python check.py ons
+          EOF
+          set -o pipefail
+          bash native.sh 2>&1 | tee report/native.log
+      - if: always()
+        run: |
+          mkdir -p report
+          if [ -n "$UDID" ]; then
+            xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "Tyranor"' > report/runtime.txt || true
+          fi
+          find ~/Library/Logs/DiagnosticReports -name 'Tyranor*.ips' -exec cp {} report/ \; || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-report
+          path: report/
+          retention-days: 7
