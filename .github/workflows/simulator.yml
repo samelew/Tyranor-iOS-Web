@@ -14,7 +14,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: engines
+        with:
+          path: mik/build/*.xcframework
+          key: ons-simulator-fca4f96-v1
+      - name: Build native simulator engines
+        id: nativebuild
+        continue-on-error: true
+        if: steps.engines.outputs.cache-hit != 'true'
+        timeout-minutes: 55
+        run: |
+          mkdir -p report
+          set -euo pipefail
+          git init -q mik
+          cd mik
+          git fetch -q --depth 1 https://github.com/Mikage-Next/Mikage-Next.git fca4f96ef274bab3831df49f54d575a5822befe0
+          git checkout -q FETCH_HEAD
+          git submodule update --init --depth 1 Engine/SDL3/Source Engine/ONSRuntime/Source
+          for script in fetch-metalangle build-sdl3 build-ffmpeg build-ons; do
+            echo "$script"
+            bash "scripts/$script-ios.sh" > "../report/$script.txt" 2>&1 || { tail -45 "../report/$script.txt"; exit 1; }
+          done
+      - uses: actions/cache/save@v4
+        if: steps.nativebuild.outcome == 'success'
+        with:
+          path: mik/build/*.xcframework
+          key: ons-simulator-fca4f96-v1
       - name: Test library and WebKit
+        timeout-minutes: 12
         run: |
           cat > prep.py <<'EOF'
           from pathlib import Path
@@ -79,16 +107,17 @@ jobs:
            print('PASS native ONS two scripted colors')
           EOF
           cat > ui.sh <<'EOF'
-          set -euo pipefail
+          set -exuo pipefail
           mkdir -p report
           unzip -qo Tyranor-iOS-Cloud.zip App/\* Demo/\* verify.cjs
           node verify.cjs
           xcodebuild -version
+          xcrun simctl list runtimes
           xcrun simctl list devices available -j > devices.json
           udid=$(python3 -c 'import json; print(next(d["udid"] for k,v in sorted(json.load(open("devices.json"))["devices"].items(),reverse=True) if "iOS-26" in k for d in v if d["name"].startswith("iPhone")))')
           echo "UDID=$udid" >> "$GITHUB_ENV"
-          xcrun simctl boot "$udid" || true
-          curl -fsSL --retry 3 https://raw.githubusercontent.com/OWCramer/shiori/521fc8180c7c424a55f3af67351d20c558add7e8/App/Sources/OrientationLock.swift -o OrientationLock.swift
+          echo preparing
+          curl --max-time 40 -fsSL --retry 3 https://raw.githubusercontent.com/OWCramer/shiori/521fc8180c7c424a55f3af67351d20c558add7e8/App/Sources/OrientationLock.swift -o OrientationLock.swift
           python3 prep.py
           xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -swift-version 6 -import-objc-header App/TyranorONS.h Library.swift App/ONS.swift App/Player.swift OrientationLock.swift -Xlinker -rpath -Xlinker @executable_path/Frameworks -o Tyranor.app/Tyranor
           codesign --force -s - Tyranor.app
@@ -117,24 +146,6 @@ jobs:
           set -o pipefail
           mkdir -p report
           bash ui.sh 2>&1 | tee report/ui.log
-      - uses: actions/cache@v4
-        id: engines
-        with:
-          path: mik/build/*.xcframework
-          key: ons-simulator-fca4f96-v1
-      - name: Build native simulator engines
-        if: steps.engines.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          git init -q mik
-          cd mik
-          git fetch -q --depth 1 https://github.com/Mikage-Next/Mikage-Next.git fca4f96ef274bab3831df49f54d575a5822befe0
-          git checkout -q FETCH_HEAD
-          git submodule update --init --depth 1 Engine/SDL3/Source Engine/ONSRuntime/Source
-          for script in fetch-metalangle build-sdl3 build-ffmpeg build-ons; do
-            echo "$script"
-            bash "scripts/$script-ios.sh" > "../report/$script.txt" 2>&1 || { tail -45 "../report/$script.txt"; exit 1; }
-          done
       - name: Verify ONS rendering
         run: |
           cat > native.sh <<'EOF'
@@ -159,6 +170,7 @@ jobs:
           set -o pipefail
           bash native.sh 2>&1 | tee report/native.log
       - if: always()
+        timeout-minutes: 2
         run: |
           mkdir -p report
           if [ -n "$UDID" ]; then
