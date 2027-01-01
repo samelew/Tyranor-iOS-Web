@@ -45,7 +45,7 @@ jobs:
         id: symbols
         with:
           path: debug/build/ONSRuntime.xcframework
-          key: ons-debug-04-v1
+          key: ons-font-04-v2
       - name: Keep local simulator symbols
         if: steps.symbols.outputs.cache-hit != 'true'
         run: |
@@ -57,13 +57,33 @@ jobs:
           git fetch -q --depth 1 https://github.com/Mikage-Next/Mikage-Next.git fca4f96ef274bab3831df49f54d575a5822befe0
           git checkout -q FETCH_HEAD
           git submodule update --init --depth 1 Engine/ONSRuntime/Source
+          python3 - <<'PATCH'
+          from pathlib import Path
+          f=Path('Engine/ONSRuntime/Source/src/onsyuri/FontInfo.cpp')
+          s=f.read_text()
+          a=s.index('if (useFile) fc->next->font[0]')
+          b=s.index('TTF_SetFontOutline(',a)
+          s=s[:a]+'''fc->next->font[0] = TTF_OpenFontRW(rwops,1,font_size * ratio1 / ratio2);
+          if (!fc->next->font[0]) { utils::printError("Font open failed: %s",TTF_GetError()); return NULL; }
+          SDL_RWops *outline = useFile ? SDL_RWFromFile(font_file,"rb") : SDL_RWFromConstMem(font_cache,font_cache_size);
+          if (!outline) return NULL;
+          fc->next->font[1] = TTF_OpenFontRW(outline,1,font_size * ratio1 / ratio2);
+          if (!fc->next->font[1]) return NULL;
+          '''+s[b:]
+          f.write_text(s)
+          PATCH
+          git -C Engine/ONSRuntime/Source diff > ../report/font.patch
           sed -i '' 's/^    strip -x .*/    true/' scripts/build-ons-ios.sh
           bash scripts/build-ons-ios.sh > ../report/debug.txt 2>&1 || { tail -30 ../report/debug.txt; exit 1; }
       - uses: actions/cache/save@v4
         if: steps.symbols.outputs.cache-hit != 'true'
         with:
           path: debug/build/ONSRuntime.xcframework
-          key: ons-debug-04-v1
+          key: ons-font-04-v2
+      - name: Save patched device runtime
+        run: |
+          mkdir -p report
+          ditto -c -k --keepParent debug/build/ONSRuntime.xcframework/ios-arm64/ONSRuntime.framework report/device.zip
       - name: Test library and WebKit
         timeout-minutes: 12
         run: |
