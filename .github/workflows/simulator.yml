@@ -81,7 +81,7 @@ jobs:
           cat > ui.sh <<'EOF'
           set -euo pipefail
           mkdir -p report
-          unzip -q Tyranor-iOS-Cloud.zip
+          unzip -qo Tyranor-iOS-Cloud.zip App/\* Demo/\* verify.cjs
           node verify.cjs
           xcodebuild -version
           xcrun simctl list devices available -j > devices.json
